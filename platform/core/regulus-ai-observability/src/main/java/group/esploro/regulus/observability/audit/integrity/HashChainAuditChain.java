@@ -35,6 +35,32 @@ public final class HashChainAuditChain implements AuditChain {
 
     public static final String GENESIS_HASH = "0".repeat(64);
 
+    /** Why a chain failed verification, for callers that need to report the first problem. */
+    public enum FailureReason {
+        /** The event's {@code chainIndex} is not the expected next index. */
+        INDEX_GAP("index gap"),
+        /** The event belongs to a different chain than the first event. */
+        CHAIN_ID_MISMATCH("chain-id mismatch"),
+        /** The event's {@code previousEventHash} does not match the predecessor's hash. */
+        PREVIOUS_HASH_MISMATCH("previous-hash mismatch"),
+        /** The recomputed hash of the event does not match its recorded {@code eventHash}. */
+        EVENT_HASH_MISMATCH("event-hash mismatch");
+
+        private final String label;
+
+        FailureReason(String label) {
+            this.label = label;
+        }
+
+        public String label() {
+            return label;
+        }
+    }
+
+    /** The first event that breaks a hash chain, and why. */
+    public record ChainFailure(long chainIndex, FailureReason reason) {
+    }
+
     private final String chainId;
     private final String keyId;
     private final AtomicReference<String> previousHash;
@@ -77,29 +103,42 @@ public final class HashChainAuditChain implements AuditChain {
         return new SealedAuditEvent(event, chainId, index, prev, hash, Optional.empty(), keyId);
     }
 
-    @Override
-    public boolean verify(List<SealedAuditEvent> chain) {
+    /**
+     * Returns the first event that breaks the chain, or {@link Optional#empty()}
+     * when the chain is intact. An empty or null chain has no broken event and
+     * is reported as verified — callers that must reject an empty chain (such as
+     * {@code regulus audit verify}) need to check that separately.
+     */
+    public Optional<ChainFailure> firstFailure(List<SealedAuditEvent> chain) {
         if (chain == null || chain.isEmpty()) {
-            return true;
+            return Optional.empty();
         }
         String chainId = chain.get(0).chainId();
         String prev = GENESIS_HASH;
         long expectedIndex = 0L;
         for (SealedAuditEvent sealed : chain) {
-            if (!chainId.equals(sealed.chainId()) || sealed.chainIndex() != expectedIndex) {
-                return false;
+            if (!chainId.equals(sealed.chainId())) {
+                return Optional.of(new ChainFailure(sealed.chainIndex(), FailureReason.CHAIN_ID_MISMATCH));
+            }
+            if (sealed.chainIndex() != expectedIndex) {
+                return Optional.of(new ChainFailure(sealed.chainIndex(), FailureReason.INDEX_GAP));
             }
             if (!sealed.previousEventHash().equals(prev)) {
-                return false;
+                return Optional.of(new ChainFailure(sealed.chainIndex(), FailureReason.PREVIOUS_HASH_MISMATCH));
             }
             String recomputed = hash(prev, sealed.event());
             if (!recomputed.equals(sealed.eventHash())) {
-                return false;
+                return Optional.of(new ChainFailure(sealed.chainIndex(), FailureReason.EVENT_HASH_MISMATCH));
             }
             prev = sealed.eventHash();
             expectedIndex++;
         }
-        return true;
+        return Optional.empty();
+    }
+
+    @Override
+    public boolean verify(List<SealedAuditEvent> chain) {
+        return firstFailure(chain).isEmpty();
     }
 
     private String hash(String previousHash, AuditEvent event) {

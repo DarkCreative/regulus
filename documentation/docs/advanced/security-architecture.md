@@ -325,8 +325,22 @@ regulus audit verify --jdbc-url jdbc:postgresql://db:5432/regulus \
   --db-user regulus_auditor --chain-id regulus-eu-0
 ```
 
+When a chain is broken, the command names the first bad event and why:
+
+```text
+regulus audit verify: FAILED — chain integrity broken
+  first broken event: chainIndex=47 reason=previous-hash mismatch
+```
+
+The reason is one of `index gap`, `chain-id mismatch`, `previous-hash mismatch`
+or `event-hash mismatch`. When several chains are present in one file, the
+`chain:` line identifies which one broke. An empty file (or a database with no
+events) is *not* a pass — it reports `no events found` and exits 2, so a
+truncated export can never be mistaken for a verified chain.
+
 Returns 0 if the chain verifies, 1 if any event is mutated / reordered
-/ missing, 2 on usage, I/O, database or parse errors. Auditors run this
+/ missing, 2 on usage, I/O, database, parse errors or when no events were found.
+Auditors run this
 against a copy of the production log or a read-only connection to
 `audit_events` to prove tamper-evidence — no Regulus runtime required.
 

@@ -148,6 +148,93 @@ class HashChainAuditChainTest {
     }
 
     @Test
+    void firstFailureIsEmptyForIntactAndEmptyChains() {
+        AuditChain chain = new HashChainAuditChain();
+        List<SealedAuditEvent> sealed = List.of(
+                chain.append(event("a")), chain.append(event("b")), chain.append(event("c")));
+
+        assertThat(new HashChainAuditChain().firstFailure(sealed)).isEmpty();
+        assertThat(new HashChainAuditChain().firstFailure(List.of())).isEmpty();
+        assertThat(new HashChainAuditChain().firstFailure(null)).isEmpty();
+    }
+
+    @Test
+    void firstFailureReportsEventHashMismatch() {
+        AuditChain chain = new HashChainAuditChain();
+        List<SealedAuditEvent> sealed = new ArrayList<>(List.of(
+                chain.append(event("a")), chain.append(event("b")), chain.append(event("c"))));
+        SealedAuditEvent tampered = sealed.get(1);
+        AuditEvent mutated = AuditEvent.builder()
+                .eventId(tampered.event().eventId())
+                .type(tampered.event().type())
+                .timestamp(tampered.event().timestamp())
+                .correlationId(tampered.event().correlationId())
+                .userId(tampered.event().userId())
+                .operation(tampered.event().operation())
+                .resource(tampered.event().resource())
+                .outcome(tampered.event().outcome())
+                .message("HACKED")
+                .details(tampered.event().details() == null ? Map.of() : tampered.event().details())
+                .metadata(tampered.event().metadata() == null ? Map.of() : tampered.event().metadata())
+                .build();
+        sealed.set(1, new SealedAuditEvent(mutated, tampered.chainId(), tampered.chainIndex(),
+                tampered.previousEventHash(), tampered.eventHash(), Optional.empty(), tampered.keyId()));
+
+        Optional<HashChainAuditChain.ChainFailure> failure =
+                new HashChainAuditChain().firstFailure(sealed);
+
+        assertThat(failure).isPresent();
+        assertThat(failure.get().chainIndex()).isEqualTo(1);
+        assertThat(failure.get().reason()).isEqualTo(HashChainAuditChain.FailureReason.EVENT_HASH_MISMATCH);
+    }
+
+    @Test
+    void firstFailureReportsPreviousHashMismatch() {
+        AuditChain chain = new HashChainAuditChain();
+        List<SealedAuditEvent> sealed = new ArrayList<>(List.of(
+                chain.append(event("a")), chain.append(event("b"))));
+        SealedAuditEvent second = sealed.get(1);
+        sealed.set(1, new SealedAuditEvent(second.event(), second.chainId(), second.chainIndex(),
+                "f".repeat(64), second.eventHash(), Optional.empty(), second.keyId()));
+
+        Optional<HashChainAuditChain.ChainFailure> failure =
+                new HashChainAuditChain().firstFailure(sealed);
+
+        assertThat(failure).isPresent();
+        assertThat(failure.get().chainIndex()).isEqualTo(1);
+        assertThat(failure.get().reason()).isEqualTo(HashChainAuditChain.FailureReason.PREVIOUS_HASH_MISMATCH);
+    }
+
+    @Test
+    void firstFailureReportsIndexGap() {
+        AuditChain chain = new HashChainAuditChain();
+        List<SealedAuditEvent> all = new ArrayList<>(List.of(
+                chain.append(event("a")), chain.append(event("b")), chain.append(event("c"))));
+        List<SealedAuditEvent> gap = List.of(all.get(0), all.get(2)); // index 1 is missing
+
+        Optional<HashChainAuditChain.ChainFailure> failure =
+                new HashChainAuditChain().firstFailure(gap);
+
+        assertThat(failure).isPresent();
+        assertThat(failure.get().chainIndex()).isEqualTo(2);
+        assertThat(failure.get().reason()).isEqualTo(HashChainAuditChain.FailureReason.INDEX_GAP);
+    }
+
+    @Test
+    void firstFailureReportsChainIdMismatch() {
+        List<SealedAuditEvent> mixed = List.of(
+                new HashChainAuditChain("writer-a", null).append(event("a")),
+                new HashChainAuditChain("writer-b", null).append(event("b")));
+
+        Optional<HashChainAuditChain.ChainFailure> failure =
+                new HashChainAuditChain().firstFailure(mixed);
+
+        assertThat(failure).isPresent();
+        assertThat(failure.get().chainIndex()).isEqualTo(0);
+        assertThat(failure.get().reason()).isEqualTo(HashChainAuditChain.FailureReason.CHAIN_ID_MISMATCH);
+    }
+
+    @Test
     void chainHeadRejectsInvalidPositions() {
         assertThatThrownBy(() -> new ChainHead(-1, "hash")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ChainHead(0, "  ")).isInstanceOf(IllegalArgumentException.class);

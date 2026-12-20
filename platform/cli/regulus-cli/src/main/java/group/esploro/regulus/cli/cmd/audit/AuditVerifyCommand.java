@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
@@ -144,8 +145,8 @@ public final class AuditVerifyCommand implements Callable<Integer> {
                             + String.join(", ", available) + ")");
                 }
                 if (available.isEmpty()) {
-                    System.out.println("regulus audit verify: OK (0 events)");
-                    return 0;
+                    System.out.println("regulus audit verify: no events found");
+                    return 2;
                 }
                 selected = available.get(0);
             }
@@ -182,13 +183,21 @@ public final class AuditVerifyCommand implements Callable<Integer> {
         int total = 0;
         for (Map.Entry<String, List<SealedAuditEvent>> chain : chains.entrySet()) {
             total += chain.getValue().size();
-            if (!verifier.verify(chain.getValue())) {
+            Optional<HashChainAuditChain.ChainFailure> failure = verifier.firstFailure(chain.getValue());
+            if (failure.isPresent()) {
                 System.out.println("regulus audit verify: FAILED — chain integrity broken");
                 if (chains.size() > 1) {
                     System.out.println("  chain: " + chain.getKey());
                 }
+                System.out.println("  first broken event: chainIndex=" + failure.get().chainIndex()
+                        + " reason=" + failure.get().reason().label());
                 return 1;
             }
+        }
+        if (total == 0) {
+            // A truncated or empty export must never be reported as a pass.
+            System.out.println("regulus audit verify: no events found");
+            return 2;
         }
         System.out.println("regulus audit verify: OK (" + total + " events)");
         return 0;

@@ -86,6 +86,49 @@ class AuditVerifyCommandTest {
     }
 
     @Test
+    void tamperedChainNamesFirstBrokenEvent(@TempDir Path tmp) throws Exception {
+        HashChainAuditChain chain = new HashChainAuditChain();
+        SealedAuditEvent ev1 = chain.append(event("a"));
+        SealedAuditEvent ev2 = chain.append(event("b"));
+        SealedAuditEvent forged = new SealedAuditEvent(
+                ev2.event(), ev2.chainIndex(), ev2.previousEventHash(),
+                "0".repeat(64), Optional.empty(), ev2.keyId());
+        Path file = writeChain(tmp, List.of(ev1, forged));
+
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            int code = new CommandLine(new AuditVerifyCommand()).execute(file.toString());
+            assertThat(code).isEqualTo(1);
+            String output = captured.toString(StandardCharsets.UTF_8);
+            assertThat(output).contains("chainIndex=1");
+            assertThat(output).contains("event-hash mismatch");
+        } finally {
+            System.setOut(originalOut);
+        }
+    }
+
+    @Test
+    void emptyAndWhitespaceOnlyFilesReturnTwo(@TempDir Path tmp) throws Exception {
+        Path empty = tmp.resolve("empty.jsonl");
+        Files.writeString(empty, "");
+        Path blanks = tmp.resolve("blanks.jsonl");
+        Files.writeString(blanks, "  \n\t\n\n");
+
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            assertThat(new CommandLine(new AuditVerifyCommand()).execute(empty.toString())).isEqualTo(2);
+            assertThat(new CommandLine(new AuditVerifyCommand()).execute(blanks.toString())).isEqualTo(2);
+            assertThat(captured.toString(StandardCharsets.UTF_8)).contains("no events found");
+        } finally {
+            System.setOut(originalOut);
+        }
+    }
+
+    @Test
     void missingFileReturnsTwo(@TempDir Path tmp) {
         int code = new CommandLine(new AuditVerifyCommand())
                 .execute(tmp.resolve("nope.jsonl").toString());
